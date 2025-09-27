@@ -83,29 +83,46 @@ class CDAD(SD_AMN):
             if not name in self.project.keys():
                 self.project[name] = act.cuda()
             else:
-                U1, S1, Vh1 = torch.linalg.svd(act.cuda(), full_matrices=False)
-
-                sval_total = (S1**2).sum()
-
+                # 将act投影到频域并计算功率P
+                act_freq = torch.fft.fft(act.cuda(), dim=0)
+                P = torch.abs(act_freq) ** 2  # 功率谱
+                
+                # 计算原始act的总功率
+                act_total_power = P.sum()  # 原始信号的总功率
+                
+                # 计算残差激活
                 act_hat = act.cuda() - self.project[name] @ self.project[name].t() @ act.cuda()
-
-                U, S, Vh = torch.linalg.svd(act_hat)
-          
-                sval_hat = (S**2).sum()
-                sval_ratio = (S**2) / sval_total
-
-                accumulated_sval = (sval_total - sval_hat) / sval_total
-
+                
+                # 将act_hat投影到频域并计算总能量P1
+                act_hat_freq = torch.fft.fft(act_hat, dim=0)
+                P1 = torch.abs(act_hat_freq) ** 2  # act_hat的功率谱
+                
+                # 计算act_hat在每个频率点上的功率分布
+                freq_power_distribution = P1.sum(dim=1)  # 每个频率点的总功率
+                
+                # 计算P1的总功率
+                act_hat_total_power = P1.sum()
+                
+                # 计算频率域的能量比例（相对于原始act的总功率）
+                freq_power_ratio = freq_power_distribution / act_total_power
+                
+                # 按照原有的能量选择标准筛选频率分量
+                # accumulated_power表示(P总功率 - P1总功率) / P总功率
+                accumulated_power = (act_total_power - act_hat_total_power) / act_total_power
                 r = 0
-                for ii in range(sval_ratio.shape[0]):
-                    # if accumulated_sval < 0.99:
-                    if accumulated_sval < 0.5:
-                        accumulated_sval += sval_ratio[ii]
+                for ii in range(freq_power_ratio.shape[0]):
+                    if accumulated_power < 0.5:  # 使用50%的能量阈值
+                        accumulated_power += freq_power_ratio[ii]
                         r += 1
                     else:
                         break
-
-                self.project[name] = torch.cat([self.project[name], act_hat[:, :r]], dim=1)
+                
+                # 选择前r个重要的频率分量，转换回时域
+                selected_freq_components = act_hat_freq[:r, :]
+                selected_time_components = torch.fft.ifft(selected_freq_components, dim=0).real
+                
+                # 将筛选出的分量整合到投影矩阵中
+                self.project[name] = torch.cat([self.project[name], selected_time_components], dim=1)
 
         torch.save(self.project, f"project/{self.log_name}.pt")
 
