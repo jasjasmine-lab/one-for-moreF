@@ -1,3 +1,4 @@
+import os
 import torch
 import torch.nn as nn
 from torch.utils.checkpoint import checkpoint
@@ -93,11 +94,28 @@ class FrozenCLIPEmbedder(AbstractEncoder):
         "hidden"
     ]
     def __init__(self, version="openai/clip-vit-large-patch14", device="cuda", max_length=77,
-                 freeze=True, layer="last", layer_idx=None):  # clip-vit-base-patch32
+                 freeze=True, layer="last", layer_idx=None, local_path=None):  # clip-vit-base-patch32
         super().__init__()
         assert layer in self.LAYERS
-        self.tokenizer = CLIPTokenizer.from_pretrained(version)
-        self.transformer = CLIPTextModel.from_pretrained(version)
+        
+        # 如果指定了本地路径，优先使用本地模型
+        if local_path and os.path.exists(local_path):
+            print(f"Loading CLIP model from local path: {local_path}")
+            self.tokenizer = CLIPTokenizer.from_pretrained(local_path, local_files_only=True)
+            self.transformer = CLIPTextModel.from_pretrained(local_path, local_files_only=True)
+        else:
+            # 尝试从缓存加载，如果没有则从网络下载
+            print(f"Loading CLIP model from: {version}")
+            try:
+                # 首先尝试仅使用本地文件
+                self.tokenizer = CLIPTokenizer.from_pretrained(version, local_files_only=True)
+                self.transformer = CLIPTextModel.from_pretrained(version, local_files_only=True)
+                print("Successfully loaded from local cache")
+            except Exception as e:
+                print(f"Local cache not found, downloading from hub: {e}")
+                # 如果本地没有，则从网络下载
+                self.tokenizer = CLIPTokenizer.from_pretrained(version)
+                self.transformer = CLIPTextModel.from_pretrained(version)
         self.device = device
         self.max_length = max_length
         if freeze:

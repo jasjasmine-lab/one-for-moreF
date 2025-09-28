@@ -74,11 +74,64 @@ class CDAD(SD_AMN):
 
                 sval_total = (S**2).sum()
                 sval_ratio = (S**2) / sval_total
-                r = max(torch.sum(torch.cumsum(sval_ratio, dim=0) < 0.999), 1)
+                r = max(torch.sum(torch.cumsum(sval_ratio, dim=0) < 0.99), 1)
                 self.act[name] = U[:, :r].cpu()
+                
+                # # 使用FFT将激活投影到频域
+                # act_cuda = act.cuda()
+                # act_freq = torch.fft.fft(act_cuda, dim=0)
+                
+                # # 计算频域功率谱
+                # power_spectrum = torch.abs(act_freq) ** 2
+                
+                # # 计算每个频率分量的能量（在样本维度求和）
+                # freq_energy = power_spectrum.sum(dim=1)  # [feature_dim]
+                
+                # # 计算总功率（0维标量）
+                # total_power = freq_energy.sum()  # scalar
+                
+                # # 计算功率比例
+                # power_ratio = freq_energy / total_power  # [feature_dim]
+                
+                # # 按频率分量的功率大小排序
+                # sorted_power_ratio, sorted_indices = torch.sort(power_ratio, descending=True)
+                
+                # # 计算累积功率比例，保留99%的能量
+                # cumulative_power_ratio = torch.cumsum(sorted_power_ratio, dim=0)
+                
+                # # 找到保留99%能量所需的频率分量数量
+                # r = max(torch.sum(cumulative_power_ratio < 0.99).item() + 1, 1)
+                
+                # # 选择前r个最重要的频率分量
+                # selected_indices = sorted_indices[:r]
+                
+                # # 更优方案：直接构造傅里叶基函数投影矩阵
+                # # 避免逆FFT重构的计算冗余和数值误差
+                # m = act.shape[0]  # 时间维度长度
+                # device = act_cuda.device
+                
+                # # 构造选中频率分量对应的傅里叶基函数矩阵
+                # # 使用余弦基函数处理实数信号
+                # fourier_basis = torch.zeros(m, r, device=device, dtype=torch.float32)
+                
+                # for i, freq_idx in enumerate(selected_indices):
+                #     # 构造第freq_idx个频率分量的余弦基函数
+                #     # 对于k=0（直流分量），基函数为常数1/sqrt(m)
+                #     if freq_idx == 0:
+                #         fourier_basis[:, i] = 1.0 / torch.sqrt(torch.tensor(m, dtype=torch.float32))
+                #     else:
+                #         # 对于k>0，基函数为sqrt(2/m) * cos(2*pi*k*n/m)
+                #         n = torch.arange(m, device=device, dtype=torch.float32)
+                #         fourier_basis[:, i] = torch.sqrt(torch.tensor(2.0/m)) * torch.cos(2 * torch.pi * freq_idx * n / m)
+                
+                # # 直接使用傅里叶基函数矩阵作为投影算子
+                # # 维度为[m, r]，与原始SVD方法完全兼容
+                # self.act[name] = fourier_basis.cpu()
+                
 
     @torch.no_grad()
     def on_test_end(self):
+        i=0
         for name, act in self.act.items():
             if not name in self.project.keys():
                 self.project[name] = act.cuda()
@@ -110,20 +163,19 @@ class CDAD(SD_AMN):
                 # accumulated_power表示(P总功率 - P1总功率) / P总功率
                 accumulated_power = (act_total_power - act_hat_total_power) / act_total_power
                 r = 0
+                print("begin")
                 for ii in range(freq_power_ratio.shape[0]):
-                    if accumulated_power < 0.5:  # 使用50%的能量阈值
+                    if accumulated_power < 0.75:  # 使用75%的能量阈值
                         accumulated_power += freq_power_ratio[ii]
                         r += 1
                     else:
                         break
                 
-                # 选择前r个重要的频率分量，转换回时域
-                selected_freq_components = act_hat_freq[:r, :]
-                selected_time_components = torch.fft.ifft(selected_freq_components, dim=0).real
+                
                 
                 # 将筛选出的分量整合到投影矩阵中
-                self.project[name] = torch.cat([self.project[name], selected_time_components], dim=1)
-
+                self.project[name] = torch.cat([self.project[name], act_hat[:, :r]], dim=1)
+            
         torch.save(self.project, f"project/{self.log_name}.pt")
 
         for value in self.hook_handle.values():

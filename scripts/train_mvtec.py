@@ -67,7 +67,7 @@ if __name__ == "__main__":
 
     parser.add_argument("--data_path", default="./data/mvtec_anomaly_detection", type=str)
 
-    parser.add_argument("--setting", default=1, type=int)
+    parser.add_argument("--setting", default=4, type=int)
 
     parser.add_argument("--seed", default=1, type=int)
 
